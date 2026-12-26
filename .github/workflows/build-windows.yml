@@ -1,0 +1,81 @@
+name: Build Noah TTS for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Qwen TTS
+        uses: actions/checkout@v4
+        with:
+          repository: ServeurpersoCom/qwentts.cpp
+          ref: f7e9ad57e01b2fb6a3f55785d683e09a19cc0153
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: latest
+          cache: false
+
+      - name: Configure Windows Vulkan build
+        run: |
+          cmake -S . -B build `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DBUILD_SHARED_LIBS=ON `
+            -DGGML_VULKAN=ON `
+            -DGGML_CUDA=OFF `
+            -DGGML_NATIVE=OFF `
+            -DGGML_AVX=ON `
+            -DGGML_AVX2=ON `
+            -DGGML_AVX512=OFF `
+            -DGGML_AVX_VNNI=OFF
+
+      - name: Compile
+        run: |
+          cmake --build build --config Release `
+            --target qwen-tts --parallel 4
+
+      - name: Package portable engine
+        run: |
+          New-Item -ItemType Directory -Force dist
+
+          Get-ChildItem build -Recurse -Filter qwen-tts.exe |
+            Copy-Item -Destination dist
+
+          Get-ChildItem build -Recurse -Filter *.dll |
+            Copy-Item -Destination dist -Force
+
+          Copy-Item LICENSE dist/qwentts-license.txt
+          Copy-Item ggml/LICENSE dist/ggml-license.txt
+
+          git rev-parse HEAD |
+            Set-Content dist/source-commit.txt
+
+          if (!(Test-Path dist/qwen-tts.exe)) {
+            throw "Executable missing"
+          }
+
+          if (!(Test-Path dist/ggml-vulkan.dll)) {
+            throw "Vulkan backend missing"
+          }
+
+      - name: Upload portable engine
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noah-TTS-Windows-Vulkan-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
