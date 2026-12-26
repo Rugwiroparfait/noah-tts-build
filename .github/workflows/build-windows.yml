@@ -24,7 +24,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-            - name: Install complete Vulkan SDK
+      - name: Install complete Vulkan SDK
         shell: pwsh
         run: |
           $version = '1.4.370.0'
@@ -38,7 +38,8 @@ jobs:
           }
 
           $p = Start-Process -FilePath $installer -ArgumentList @(
-            '--root', ('"' + $sdk + '"'),
+            '--root',
+            ('"' + $sdk + '"'),
             '--accept-licenses',
             '--default-answer',
             '--confirm-command',
@@ -64,10 +65,14 @@ jobs:
           "CMAKE_PREFIX_PATH=$sdk" >> $env:GITHUB_ENV
           (Join-Path $sdk 'Bin') >> $env:GITHUB_PATH
 
+          Write-Host "Vulkan SDK successfully installed"
+
       - name: Configure Windows Vulkan build
+        shell: pwsh
         run: |
           cmake -S . -B build `
-            -G "Visual Studio 17 2022" -A x64 `
+            -G "Visual Studio 17 2022" `
+            -A x64 `
             -DBUILD_SHARED_LIBS=ON `
             -DGGML_VULKAN=ON `
             -DGGML_CUDA=OFF `
@@ -77,17 +82,29 @@ jobs:
             -DGGML_AVX512=OFF `
             -DGGML_AVX_VNNI=OFF
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "CMake configuration failed"
+          }
+
       - name: Compile
+        shell: pwsh
         run: |
-          cmake --build build --config Release `
-            --target qwen-tts --parallel 4
+          cmake --build build `
+            --config Release `
+            --target qwen-tts `
+            --parallel 4
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Compilation failed"
+          }
 
       - name: Package portable engine
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist
 
           Get-ChildItem build -Recurse -Filter qwen-tts.exe |
-            Copy-Item -Destination dist
+            Copy-Item -Destination dist -Force
 
           Get-ChildItem build -Recurse -Filter *.dll |
             Copy-Item -Destination dist -Force
@@ -98,6 +115,9 @@ jobs:
           git rev-parse HEAD |
             Set-Content dist/source-commit.txt
 
+          git submodule status |
+            Set-Content dist/submodule-commit.txt
+
           if (!(Test-Path dist/qwen-tts.exe)) {
             throw "Executable missing"
           }
@@ -105,6 +125,8 @@ jobs:
           if (!(Test-Path dist/ggml-vulkan.dll)) {
             throw "Vulkan backend missing"
           }
+
+          Get-ChildItem dist
 
       - name: Upload portable engine
         uses: actions/upload-artifact@v4
